@@ -1,0 +1,103 @@
+"use client";
+
+import { useState } from "react";
+
+export function BillEditForm({
+  billId,
+  merchantDisplay,
+  amountCents,
+  dueDate,
+  status
+}: {
+  billId: string;
+  merchantDisplay: string;
+  amountCents: number | null;
+  dueDate: string | null;
+  status: string;
+}) {
+  const [merchant, setMerchant] = useState(merchantDisplay);
+  const [amount, setAmount] = useState(amountCents ? (amountCents / 100).toFixed(2) : "");
+  const [date, setDate] = useState(dueDate ?? "");
+  const [billStatus, setBillStatus] = useState(status);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setMessage(null);
+
+    const amountNumber = Number.parseFloat(amount);
+    const amountCentsValue = Number.isNaN(amountNumber) ? 0 : Math.round(amountNumber * 100);
+
+    const response = await fetch(`/api/bills/${billId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        merchant_display: merchant,
+        amount_cents: amountCentsValue,
+        due_date: date,
+        status: billStatus
+      })
+    });
+
+    setSaving(false);
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ error: "Failed to update" }));
+      setMessage(error.error ?? "Failed to update");
+      return;
+    }
+
+    setMessage("Saved.");
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <label className="block text-sm">
+        Merchant
+        <input
+          className="mt-1 w-full rounded-xl border border-ink/10 px-3 py-2"
+          value={merchant}
+          onChange={(event) => setMerchant(event.target.value)}
+          required
+        />
+      </label>
+      <label className="block text-sm">
+        Amount
+        <input
+          className="mt-1 w-full rounded-xl border border-ink/10 px-3 py-2"
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+          inputMode="decimal"
+          required
+        />
+      </label>
+      <label className="block text-sm">
+        Due date
+        <input
+          className="mt-1 w-full rounded-xl border border-ink/10 px-3 py-2"
+          type="date"
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
+          required
+        />
+      </label>
+      <label className="block text-sm">
+        Status
+        <select
+          className="mt-1 w-full rounded-xl border border-ink/10 px-3 py-2"
+          value={billStatus}
+          onChange={(event) => setBillStatus(event.target.value)}
+        >
+          <option value="unpaid">Unpaid</option>
+          <option value="paid">Paid</option>
+          <option value="unknown">Unknown</option>
+        </select>
+      </label>
+      <button className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-sand" disabled={saving}>
+        {saving ? "Saving..." : "Save changes"}
+      </button>
+      {message ? <div className="text-xs text-slate-600">{message}</div> : null}
+    </form>
+  );
+}
