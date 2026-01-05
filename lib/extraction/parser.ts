@@ -1,6 +1,8 @@
 import { addYears, format, isValid, parse } from "date-fns";
-import type { BillExtraction, ExtractionCandidate, MerchantRule } from "@/lib/extraction/types";
+import type { BillExtraction, ExtractionCandidate, MerchantRule, PaymentReceipt } from "@/lib/extraction/types";
 import { normalizeMerchant } from "@/lib/extraction/normalize";
+import { findBillerName } from "@/lib/extraction/billers";
+import { categorizeBill } from "@/lib/extraction/categories";
 
 export const BILL_KEYWORDS = [
   "bill",
@@ -31,6 +33,13 @@ export type StructuredFields = {
 };
 
 const DUE_WORD_REGEX = /\bdue\b/i;
+const PAYMENT_DUE_REGEX = /\bpayment\s+due\b/i;
+const PAYMENT_RECEIPT_REGEXES = [
+  /\bpayment\s+(received|posted|processed|successful|confirmed|completed)\b/i,
+  /\bthank you for your payment\b/i,
+  /\bwe received your payment\b/i,
+  /\bpayment confirmation\b/i
+];
 const STRUCTURED_AMOUNT_KEYS = [
   "totalPaymentDue",
   "amountDue",
@@ -52,6 +61,51 @@ const STRUCTURED_MERCHANT_TYPES = new Set([
   "localbusiness",
   "service"
 ]);
+
+const ORG_KEYWORDS = [
+  "bank",
+  "card",
+  "credit",
+  "energy",
+  "electric",
+  "gas",
+  "utility",
+  "utilities",
+  "water",
+  "power",
+  "insurance",
+  "mobile",
+  "wireless",
+  "telecom",
+  "internet",
+  "cable",
+  "loan",
+  "mortgage",
+  "finance",
+  "financial",
+  "services",
+  "company",
+  "co",
+  "corp",
+  "inc",
+  "llc",
+  "plc",
+  "group",
+  "holdings",
+  "capital",
+  "health",
+  "medical",
+  "hospital",
+  "care",
+  "clinic",
+  "pharmacy",
+  "rent",
+  "property",
+  "apartments",
+  "realty",
+  "auto",
+  "vehicle"
+];
 
 const AMOUNT_PATTERNS = [
   /total\s+amount\s+due\s*[:\s]\s*\$?([0-9.,]+)/i,
@@ -107,9 +161,31 @@ function extractDomainRoot(domain: string) {
   return parts[0] ?? domain;
 }
 
-function extractMerchant(candidate: ExtractionCandidate) {
-  if (candidate.fromName && !/no[-_ ]?reply/i.test(candidate.fromName)) {
-    return candidate.fromName.trim();
+function looksLikePersonName(name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  const lowered = trimmed.toLowerCase();
+  if (ORG_KEYWORDS.some((word) => lowered.includes(word))) return false;
+  if (/[0-9@]/.test(trimmed)) return false;
+  if (/&/.test(trimmed)) return false;
+
+  const cleaned = trimmed.replace(/[^a-zA-Z\s]/g, " ").trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length < 2 || parts.length > 3) return false;
+  return parts.every((part) => part.length >= 2 && part[0] === part[0].toUpperCase());
+}
+
+function extractMerchant(candidate: ExtractionCandidate, billerMatch?: string | null) {
+  if (billerMatch) {
+    return billerMatch;
+  }
+
+  const combinedText = [candidate.subject, candidate.snippet, candidate.fromName, candidate.fromEmail]
+    .filter(Boolean)
+    .join(" ");
+  const listMatch = findBillerName(combinedText);
+  if (listMatch) {
+    return listMatch;
   }
 
   if (candidate.subject) {
@@ -119,10 +195,14 @@ function extractMerchant(candidate: ExtractionCandidate) {
     }
   }
 
+  if (candidate.fromName && !looksLikePersonName(candidate.fromName)) {
+    return candidate.fromName.trim();
+  }
+
   if (candidate.fromEmail) {
     const domain = candidate.fromEmail.split("@")[1] ?? candidate.fromEmail;
     const root = extractDomainRoot(domain.toLowerCase());
-    return titleCase(root.replace(/[-_]/g, " "));
+    return titleCase(root.replace(/[-_]/g, " ") );
   }
 
   return "Unknown Merchant";
@@ -306,7 +386,7 @@ export function extractStructuredFields(html: string): StructuredFields | null {
     for (const key of STRUCTURED_AMOUNT_KEYS) {
       if (amountCents === null && key in obj) {
         const candidate = extractAmountFromValue(obj[key]);
-        if (candidate !== null) amountCents = candidate;
+        if (candidate != null) amountCents = candidate;
       }
     }
     for (const key of STRUCTURED_DATE_KEYS) {
@@ -384,6 +464,40 @@ function isCandidate(text: string) {
   return BILL_KEYWORDS.some((keyword) => lowered.includes(keyword));
 }
 
+export function detectPaymentReceipt(candidate: ExtractionCandidate, text: string): PaymentReceipt | null {
+  if (!text) return null;
+  const lowered = text.toLowerCase();
+  if (PAYMENT_DUE_REGEX.test(lowered)) {
+    return null;
+  }
+  const isReceipt = PAYMENT_RECEIPT_REGEXES.some((regex) => regex.test(lowered));
+  if (!isReceipt) {
+    return null;
+  }
+
+  const billerMatch = findBillerName(text);
+  const merchantDisplay = extractMerchant(candidate, billerMatch);
+  const merchantNorm = normalizeMerchant(merchantDisplay);
+  const amountCents = extractAmount(text);
+  const paidAt = candidate.internalDate ?? null;
+  const categories = categorizeBill({
+    merchantDisplay,
+    subject: candidate.subject ?? undefined,
+    snippet: candidate.snippet ?? undefined,
+    fromEmail: candidate.fromEmail ?? undefined
+  });
+
+  return {
+    merchantDisplay,
+    merchantNorm,
+    amountCents,
+    paidAt,
+    categoryMain: categories.categoryMain,
+    categorySub: categories.categorySub,
+    accountType: categories.accountType
+  };
+}
+
 export function applyStructuredExtraction(
   candidate: ExtractionCandidate,
   primary: BillExtraction | null,
@@ -391,17 +505,31 @@ export function applyStructuredExtraction(
 ): BillExtraction | null {
   if (!structured) return primary;
 
-  const merchantDisplay = primary?.merchantDisplay ?? structured.merchantDisplay ?? extractMerchant(candidate);
+  const structuredMerchant = structured.merchantDisplay
+    ? findBillerName(structured.merchantDisplay) ?? structured.merchantDisplay
+    : null;
+  const merchantDisplay = primary?.merchantDisplay ?? structuredMerchant ?? extractMerchant(candidate);
+  const categories =
+    primary?.categoryMain && primary?.categorySub && primary?.accountType
+      ? { categoryMain: primary.categoryMain, categorySub: primary.categorySub, accountType: primary.accountType }
+      : categorizeBill({
+          merchantDisplay,
+          subject: candidate.subject ?? undefined,
+          snippet: candidate.snippet ?? undefined,
+          fromEmail: candidate.fromEmail ?? undefined
+        });
   const merchantNorm = normalizeMerchant(merchantDisplay);
   const amountCents = primary?.amountCents ?? structured.amountCents ?? null;
   const dueDate = primary?.dueDate ?? structured.dueDate ?? null;
+  const payUrl = primary?.payUrl ?? null;
+  const statementUrl = primary?.statementUrl ?? null;
 
   if (!primary && amountCents === null && !dueDate && !structured.merchantDisplay) {
     return null;
   }
 
   let confidence = primary?.confidence ?? 0.2;
-  if (structured.amountCents !== null) confidence += 0.2;
+  if (structured.amountCents != null) confidence += 0.2;
   if (structured.dueDate) confidence += 0.2;
   if (structured.merchantDisplay) confidence += 0.05;
 
@@ -410,7 +538,12 @@ export function applyStructuredExtraction(
     merchantNorm,
     amountCents,
     dueDate,
-    confidence: Math.min(confidence, 1)
+    confidence: Math.min(confidence, 1),
+    categoryMain: categories.categoryMain,
+    categorySub: categories.categorySub,
+    accountType: categories.accountType,
+    payUrl,
+    statementUrl
   };
 }
 
@@ -418,20 +551,27 @@ export function extractBill(candidate: ExtractionCandidate, rule?: MerchantRule)
   const combinedText = [candidate.subject, candidate.snippet].filter(Boolean).join(" ");
   const amountCents = extractAmount(combinedText, rule);
   const dueDate = extractDueDate(combinedText, rule);
-  const keywordMatch = isCandidate(combinedText);
+  const billerMatch = findBillerName([combinedText, candidate.fromName, candidate.fromEmail].filter(Boolean).join(" ") );
+  const keywordMatch = isCandidate(combinedText) || Boolean(billerMatch);
   const hasDueWord = DUE_WORD_REGEX.test(combinedText);
 
-  if (!keywordMatch && !(amountCents !== null && dueDate && hasDueWord)) {
+  if (!keywordMatch && !(amountCents != null && dueDate && hasDueWord)) {
     return null;
   }
 
-  const merchantDisplay = extractMerchant(candidate);
+  const merchantDisplay = extractMerchant(candidate, billerMatch);
+  const categories = categorizeBill({
+    merchantDisplay,
+    subject: candidate.subject ?? undefined,
+    snippet: candidate.snippet ?? undefined,
+    fromEmail: candidate.fromEmail ?? undefined
+  });
   const merchantNorm = normalizeMerchant(merchantDisplay);
 
   let confidence = 0.15;
   if (keywordMatch) confidence += 0.2;
   if (hasDueWord) confidence += 0.1;
-  if (amountCents !== null) confidence += 0.35;
+  if (amountCents != null) confidence += 0.35;
   if (dueDate) confidence += 0.25;
   if (merchantDisplay) confidence += 0.05;
 
@@ -440,6 +580,9 @@ export function extractBill(candidate: ExtractionCandidate, rule?: MerchantRule)
     merchantNorm,
     amountCents,
     dueDate,
-    confidence: Math.min(confidence, 1)
+    confidence: Math.min(confidence, 1),
+    categoryMain: categories.categoryMain,
+    categorySub: categories.categorySub,
+    accountType: categories.accountType
   };
 }

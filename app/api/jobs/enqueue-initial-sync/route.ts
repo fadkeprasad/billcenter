@@ -8,7 +8,8 @@ import { recordAuditLog } from "@/lib/audit/log";
 
 const bodySchema = z.object({
   mode: z.enum(["initial", "incremental"]).optional(),
-  lookbackMonths: z.coerce.number().int().min(1).max(12).optional()
+  lookbackMonths: z.coerce.number().int().min(1).max(12).optional(),
+  queryMode: z.enum(["broad", "keyword"]).optional()
 });
 
 export async function POST(request: Request) {
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
   const initialSyncCompleted = stateResult.rows[0]?.initial_sync_completed ?? false;
 
   const lookbackMonths = parsed.data.lookbackMonths;
+  const queryMode = parsed.data.queryMode;
   const type = lookbackMonths
     ? "INITIAL_SYNC"
     : parsed.data.mode
@@ -46,12 +48,16 @@ export async function POST(request: Request) {
         : "INITIAL_SYNC";
 
   const queue = getQueueAdapter();
+  const payload = {
+    ...(lookbackMonths ? { lookbackMonths } : {}),
+    ...(queryMode ? { queryMode } : {})
+  };
   const job = await queue.enqueue({
     userId: user.id,
     type,
-    payload: lookbackMonths ? { lookbackMonths } : undefined
+    payload: Object.keys(payload).length ? payload : undefined
   });
-  await recordAuditLog(user.id, "scan_enqueued", { type, lookbackMonths: lookbackMonths ?? null });
+  await recordAuditLog(user.id, "scan_enqueued", { type, lookbackMonths: lookbackMonths ?? null, queryMode: queryMode ?? null });
 
   return NextResponse.json({ jobId: job.id, type });
 }

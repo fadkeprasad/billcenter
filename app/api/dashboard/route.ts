@@ -4,9 +4,11 @@ import { getUser } from "@/lib/server/auth";
 import { getPool } from "@/lib/db/pool";
 
 const querySchema = z.object({
-  range: z.enum(["7", "14", "30"]).optional(),
+  range: z.enum(["7", "14", "30", "90"]).optional(),
   status: z.enum(["unpaid", "paid", "unknown"]).optional(),
-  merchant: z.string().optional()
+  merchant: z.string().optional(),
+  category: z.string().optional(),
+  account: z.string().optional()
 });
 
 export async function GET(request: NextRequest) {
@@ -19,7 +21,9 @@ export async function GET(request: NextRequest) {
   const parsed = querySchema.safeParse({
     range: searchParams.get("range") ?? undefined,
     status: searchParams.get("status") ?? undefined,
-    merchant: searchParams.get("merchant") ?? undefined
+    merchant: searchParams.get("merchant") ?? undefined,
+    category: searchParams.get("category") ?? undefined,
+    account: searchParams.get("account") ?? undefined
   });
 
   if (!parsed.success) {
@@ -43,9 +47,20 @@ export async function GET(request: NextRequest) {
     values.push(`%${parsed.data.merchant.toLowerCase()}%`);
     idx += 1;
   }
+  if (parsed.data.category) {
+    filters.push(`category_main = $${idx}`);
+    values.push(parsed.data.category);
+    idx += 1;
+  }
+  if (parsed.data.account) {
+    filters.push(`account_type = $${idx}`);
+    values.push(parsed.data.account);
+    idx += 1;
+  }
 
   const billsResult = await pool.query(
-    `select id, merchant_display, amount_cents, due_date, status, confidence, source_message_id
+    `select id, merchant_display, amount_cents, due_date, status, confidence, source_message_id,
+            category_main, category_sub, account_type, pay_url, statement_url
      from bills
      where ${filters.join(" and ")}
      order by due_date asc

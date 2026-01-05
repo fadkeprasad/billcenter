@@ -20,7 +20,7 @@ export function ScanButton({
   async function handleClick() {
     setLoading(true);
     setMessage(null);
-    const payload: Record<string, unknown> = { mode };
+    const payload: Record<string, unknown> = { mode, queryMode: "broad" };
     if (showLookback) {
       payload.lookbackMonths = lookbackMonths;
     }

@@ -10,12 +10,18 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function gmailRequest<T>(userId: string, path: string, options: { query?: Record<string, string | number>; method?: string } = {}) {
+type QueryValue = string | number | Array<string | number>;
+
+async function gmailRequest<T>(userId: string, path: string, options: { query?: Record<string, QueryValue>; method?: string } = {}) {
   const token = await getValidAccessToken(userId);
   const url = new URL(`${BASE_URL}${path}`);
   if (options.query) {
     Object.entries(options.query).forEach(([key, value]) => {
-      url.searchParams.set(key, String(value));
+      if (Array.isArray(value)) {
+        value.forEach((item) => url.searchParams.append(key, String(item)));
+      } else {
+        url.searchParams.set(key, String(value));
+      }
     });
   }
 
@@ -73,7 +79,7 @@ export async function getMessageMetadata(userId: string, messageId: string) {
     {
       query: {
         format: "metadata",
-        metadataHeaders: "From,Subject,Date"
+        metadataHeaders: ["From", "Subject", "Date"]
       }
     }
   );

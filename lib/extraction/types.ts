@@ -23,4 +23,19 @@ export type BillExtraction = {
   amountCents: number | null;
   dueDate: string | null;
   confidence: number;
+  categoryMain?: string | null;
+  categorySub?: string | null;
+  accountType?: string | null;
+  payUrl?: string | null;
+  statementUrl?: string | null;
+};
+
+export type PaymentReceipt = {
+  merchantDisplay: string;
+  merchantNorm: string;
+  amountCents: number | null;
+  paidAt: Date | null;
+  categoryMain?: string | null;
+  categorySub?: string | null;
+  accountType?: string | null;
 };

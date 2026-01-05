@@ -12,7 +12,12 @@ const bodySchema = z.object({
   merchant_display: z.string().min(1).max(200),
   amount_cents: z.number().int().min(0),
   due_date: z.string().regex(/\d{4}-\d{2}-\d{2}/),
-  status: z.enum(["unpaid", "paid", "unknown"])
+  status: z.enum(["unpaid", "paid", "unknown"]),
+  category_main: z.string().min(1).max(100).optional(),
+  category_sub: z.string().min(1).max(100).optional(),
+  account_type: z.string().min(1).max(100).optional(),
+  pay_url: z.string().url().optional(),
+  statement_url: z.string().url().optional()
 });
 
 export async function PATCH(request: Request, context: { params: { id: string } }) {
@@ -42,8 +47,14 @@ export async function PATCH(request: Request, context: { params: { id: string } 
          amount_cents = $3,
          due_date = $4,
          status = $5,
+         category_main = coalesce($6, category_main),
+         category_sub = coalesce($7, category_sub),
+         account_type = coalesce($8, account_type),
+         pay_url = coalesce($9, pay_url),
+         statement_url = coalesce($10, statement_url),
+         paid_at = case when $5 = 'paid' then coalesce(paid_at, now()) else null end,
          updated_at = now()
-     where id = $6 and user_id = $7
+     where id = $11 and user_id = $12
      returning id, source_message_id`,
     [
       parsed.data.merchant_display,
@@ -51,6 +62,11 @@ export async function PATCH(request: Request, context: { params: { id: string } 
       parsed.data.amount_cents,
       parsed.data.due_date,
       parsed.data.status,
+      parsed.data.category_main ?? null,
+      parsed.data.category_sub ?? null,
+      parsed.data.account_type ?? null,
+      parsed.data.pay_url ?? null,
+      parsed.data.statement_url ?? null,
       paramsParsed.data.id,
       user.id
     ]

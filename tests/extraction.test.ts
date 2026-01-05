@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { applyStructuredExtraction, extractBill, extractStructuredFields } from "@/lib/extraction/parser";
+import { applyStructuredExtraction, detectPaymentReceipt, extractBill, extractStructuredFields } from "@/lib/extraction/parser";
+import { findBillerName } from "@/lib/extraction/billers";
+import { categorizeBill } from "@/lib/extraction/categories";
 import type { ExtractionCandidate } from "@/lib/extraction/types";
 
 const baseCandidate: ExtractionCandidate = {
@@ -81,5 +83,30 @@ describe("extractBill", () => {
     expect(merged).not.toBeNull();
     expect(merged?.amountCents).toBe(84814);
     expect(merged?.dueDate).toBe("2026-01-24");
+  });
+  it("maps biller variations to canonical name", () => {
+    const result = findBillerName("Your new PSE&G bill is ready");
+    expect(result).toBe("PSE&G");
+  });
+
+  it("derives account type from sender domain", () => {
+    const result = categorizeBill({ merchantDisplay: "Unknown Merchant", fromEmail: "billing@myaccount.pseg.com" });
+    expect(result.accountType).toBe("utility");
+    expect(result.categoryMain).toBe("Utilities");
+  });
+
+  it("detects payment receipts without confusing payment due", () => {
+    const receipt = detectPaymentReceipt(
+      { ...baseCandidate, subject: "Payment received", snippet: "Thank you for your payment of $91.74." },
+      "Thank you for your payment of $91.74."
+    );
+    expect(receipt).not.toBeNull();
+    expect(receipt?.amountCents).toBe(9174);
+
+    const due = detectPaymentReceipt(
+      { ...baseCandidate, subject: "Payment due", snippet: "Your payment due is $91.74." },
+      "Your payment due is $91.74."
+    );
+    expect(due).toBeNull();
   });
 });

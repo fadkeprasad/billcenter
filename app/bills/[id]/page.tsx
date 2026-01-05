@@ -9,6 +9,7 @@ export default async function BillDetailPage({ params }: { params: { id: string 
 
   const result = await pool.query(
     `select b.id, b.merchant_display, b.amount_cents, b.due_date, b.status, b.confidence, b.source_message_id,
+            b.category_main, b.category_sub, b.account_type, b.pay_url, b.statement_url,
             m.subject, m.from_email
      from bills b
      left join gmail_messages_index m
@@ -54,6 +55,11 @@ export default async function BillDetailPage({ params }: { params: { id: string 
             amountCents={bill.amount_cents}
             dueDate={dueDate}
             status={bill.status}
+            categoryMain={bill.category_main}
+            categorySub={bill.category_sub}
+            accountType={bill.account_type}
+            payUrl={bill.pay_url}
+            statementUrl={bill.statement_url}
           />
         </div>
 

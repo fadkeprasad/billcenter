@@ -32,10 +32,15 @@ export function buildInitialQuery(lookbackDays = 90) {
 }
 
 export function buildBroadQuery(lookbackDays = 90) {
-  return `newer_than:${lookbackDays}d category:updates`;
+  return `newer_than:${lookbackDays}d (category:updates OR category:primary)`;
 }
 
 export function buildIncrementalQuery(lastScannedAt: Date) {
   const epochSeconds = Math.floor(lastScannedAt.getTime() / 1000);
   return `after:${epochSeconds} ${buildKeywordQuery()}`;
+}
+
+export function buildBroadIncrementalQuery(lastScannedAt: Date) {
+  const epochSeconds = Math.floor(lastScannedAt.getTime() / 1000);
+  return `after:${epochSeconds} (category:updates OR category:primary)`;
 }
